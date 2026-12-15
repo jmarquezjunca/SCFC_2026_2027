@@ -275,7 +275,7 @@ const TEAMS = {
 const KEY = {'NASTIC TARRAGONA':'nastic','MERCANTIL':'mercantil','DAMM':'damm','GIRONA':'girona','SEGRE':'segre','HOSPITALET':'hospitalet','IGUALADA':'igualada','BARÇA':'barca','CORNELLÀ':'cornella','VIC':'vic','REUS':'reus','NASTIC MANRESA':'manresa','SANT JUST':'santjust','ESPANYOL':'espanyol','MASNOU':'masnou'};
 const FIX = HEADS.map((head,i)=>{const [a,b]=head.split(' - ').map(s=>s.trim());const home=a==='SC';return {j:i+1,home,rival:KEY[home?b:a],head,date:DATES[i]}});
 const FJ = {}; FIX.forEach(f=>FJ[f.j]=f);
-const APP_VERSION='15/11 20:28';
+const APP_VERSION='15/12 09:08';
 const MIN=70, HALF=35, TEAM_TOTAL=11*70;
 const pad2=n=>String(n).padStart(2,'0');
 const crest=k=>'data:image/webp;base64,'+CRESTS[k];
@@ -578,7 +578,22 @@ function playedSummary(j){
   const rows=orderedPlayers().filter(p=>p.id in mins).map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('');
   return `<section class="card"><div class="row"><h2 style="margin:0">Partido jugado</h2><span class="spacer"></span>${totPill(tot)}</div>
   <div class="tbl-wrap" style="margin-top:8px"><table><tbody>${rows}</tbody></table></div>
-  <div class="row" style="margin-top:14px"><button class="btn" data-act="gomanual" data-j="${j}">${ic('pen')} Corregir minutos</button><button class="btn ghost" data-act="reopen" data-j="${j}">${ic('undo')} Reabrir con cambios</button></div></section>`;
+  <div class="row" style="margin-top:14px"><button class="btn ghost" data-act="seechanges" data-j="${j}">${ic('swap')} Ver cambios</button><button class="btn" data-act="gomanual" data-j="${j}">${ic('pen')} Corregir minutos</button><button class="btn ghost" data-act="reopen" data-j="${j}">${ic('undo')} Reabrir con cambios</button></div></section>`;
+}
+function roEvents(m){return sortedEvents(m.events).map(e=>`<div class="ev"><div class="when">${eventTimeLabel(e)}<small>min. ${e.t} del partido</small></div><div class="who">${(e.inn||[]).length?`<div><span class="i">Entra:</span> ${e.inn.map(id=>esc(pById(id)?.name||id)).join(', ')}</div>`:''}${(e.out||[]).length?`<div><span class="o">Sale:</span> ${e.out.map(id=>esc(pById(id)?.name||id)).join(', ')}</div>`:''}</div></div>`).join('')}
+function changesDetail(j){
+  const m=mat(j);const mins=m.minutes||{};const evs=m.events||[];
+  const inMatch=orderedPlayers().filter(p=>p.id in mins);
+  const minTbl=`<div class="tbl-wrap"><table><tbody>${inMatch.map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>`;
+  const totRow=`<div class="row" style="margin:4px 0 10px">${totPill(sumOf(mins))}</div>`;
+  if(!evs.length&&m.src!=='live')return `<div class="note warn" style="margin:12px 0">${ic('pen')} Minutos introducidos manualmente. Este partido no tiene el detalle de los cambios.</div><h3 class="lbl" style="margin:14px 0 6px">Minutos</h3>${totRow}${minTbl}`;
+  const starters=inMatch.filter(p=>{if(mins[p.id]===0&&convOf(m,p.id)==='n')return false;const tl=timelineOf(evs,p.id);return !tl.length||tl[0].type==='out'});
+  const bench=inMatch.filter(p=>!starters.includes(p));
+  const names=a=>a.map(p=>`<span style="white-space:nowrap">${p.num!=null?`<b>${p.num}</b> `:''}${esc(p.name)}</span>`).join(' · ');
+  return `<h3 class="lbl" style="margin:14px 0 6px">Once inicial (${starters.length})</h3><p style="margin:0;font-size:14px">${names(starters)||'—'}</p>
+  ${bench.length?`<h3 class="lbl" style="margin:12px 0 6px">Suplentes (${bench.length})</h3><p style="margin:0;font-size:14px">${names(bench)}</p>`:''}
+  <h3 class="lbl" style="margin:14px 0 6px">Cambios (${evs.length})</h3>${evs.length?roEvents(m):`<p class="muted" style="margin:0;font-size:14px">No hubo cambios: todos los convocados jugaron 70'.</p>`}
+  <h3 class="lbl" style="margin:14px 0 6px">Minutos</h3>${totRow}${minTbl}`;
 }
 const totPill=tot=>{const d=tot-TEAM_TOTAL;return d===0?`<span class="pill good">${ic('check')} ${tot}' · cuadra</span>`:`<span class="pill warn">${ic('warn')} ${tot}' · ${d>0?'+':''}${d} sobre ${TEAM_TOTAL}'</span>`}
 
@@ -746,7 +761,10 @@ function sheetView(){
     inner=`<h2>Elegir jornada</h2>${FIX.map(f=>{const [a,b]=teamsOf(f);const st=mat(f.j).status;return `<button class="pick" data-act="pickj" data-j="${f.j}"><span class="jn bigv" style="width:34px;text-align:center">${f.j}</span>${img(a)}${img(b)}<span style="flex:1;min-width:0"><b style="font-family:var(--font-display);text-transform:uppercase;font-size:18px">${esc(TEAMS[a].name)} – ${esc(TEAMS[b].name)}</b><br><span class="muted" style="font-size:12px">${esc(fdate(f.date))}</span></span><span class="pill ${STATUS[st]?.[1]||''}">${STATUS[st]?.[0]||'Pendiente'}</span></button>`}).join('')}<div class="acts"><button class="btn ghost" data-act="closesheet">Cerrar</button></div>`;
   }else if(sh.type==='cal'){
     const f=FJ[sh.j],m=mat(sh.j);const [a,b]=teamsOf(f);
-    inner=`<h2>Jornada ${f.j}</h2>${matchHead(f)}<div class="acts">${m.status==='played'?`<button class="btn" data-act="gomanual" data-j="${f.j}">${ic('pen')} Ver o corregir minutos</button><button class="btn ghost" data-act="reopen" data-j="${f.j}">${ic('undo')} Reabrir con cambios</button>`:`<button class="btn" data-act="openlive" data-j="${f.j}">${ic('swap')} Registrar con cambios</button><button class="btn ghost" data-act="gomanual" data-j="${f.j}">${ic('pen')} Introducir minutos a mano</button>`}<button class="btn ghost" data-act="closesheet">Cerrar</button></div>`;
+    inner=`<h2>Jornada ${f.j}</h2>${matchHead(f)}<div class="acts">${m.status==='played'?`<button class="btn" data-act="seechanges" data-j="${f.j}">${ic('swap')} Ver cambios</button><button class="btn ghost" data-act="gomanual" data-j="${f.j}">${ic('pen')} Corregir minutos</button><button class="btn ghost" data-act="reopen" data-j="${f.j}">${ic('undo')} Reabrir con cambios</button>`:`<button class="btn" data-act="openlive" data-j="${f.j}">${ic('swap')} Registrar con cambios</button><button class="btn ghost" data-act="gomanual" data-j="${f.j}">${ic('pen')} Introducir minutos a mano</button>`}<button class="btn ghost" data-act="closesheet">Cerrar</button></div>`;
+  }else if(sh.type==='changes'){
+    const f=FJ[sh.j];
+    inner=`<h2>Cambios · J${f.j}</h2>${matchHead(f)}${changesDetail(sh.j)}<div class="acts">${sh.back?`<button class="btn ghost" data-act="calsheet" data-j="${f.j}">${ic('back')} Volver</button>`:''}<button class="btn ghost" data-act="closesheet">Cerrar</button></div>`;
   }else if(sh.type==='finish'){
     const m=getLive(liveJ());const mins=computeMinutes(m);const tot=sumOf(mins);
     inner=`<h2>Confirmar minutos</h2><p class="muted" style="margin:0 0 8px">${totPill(tot)}</p><div class="tbl-wrap"><table><tbody>${orderedPlayers().filter(p=>p.id in mins).map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>
@@ -771,6 +789,7 @@ const A={
  picker:()=>{ui.sheet={type:'picker'};render()},
  pickj:t=>{ui.live.j=+t.dataset.j;ui.sheet=null;ui.live.open=false;render()},
  calsheet:t=>{ui.sheet={type:'cal',j:+t.dataset.j};render()},
+ seechanges:t=>{ui.sheet={type:'changes',j:+t.dataset.j,back:ui.sheet&&ui.sheet.type==='cal'};render()},
  calf:t=>{ui.cal.filter=t.dataset.f;render()},
  cyc:t=>{const j=liveJ(),m=getLive(j),id=t.dataset.id;const cur=convOf(m,id);
    if(cur==='c'&&((m.events||[]).some(e=>(e.out||[]).includes(id)||(e.inn||[]).includes(id)))){toast('Tiene cambios registrados: bórralos antes de desconvocarle.');return}
