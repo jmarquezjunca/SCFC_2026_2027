@@ -223,6 +223,9 @@ table.rk tr.hl td:first-child{border-radius:8px 0 0 8px}table.rk tr.hl td:last-c
 .lchip{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);font-size:13px;font-weight:500}
 .lchip[aria-pressed="true"]{border-color:var(--ink-3);background:var(--surface-2)}
 .lchip .dot{background:var(--line)}
+.period{margin:0 0 12px}.period .seg{max-width:420px}
+.dl{display:block;font-family:var(--font-body,inherit);line-height:1.1;font-size:11px;font-weight:700;white-space:nowrap;color:var(--ink-3)}.dl.up{color:var(--good)}.dl.down{color:var(--bad)}
+.heat .nc{box-shadow:-3px 0 0 var(--ink)}
 .kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media(min-width:720px){.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .kpi{background:var(--surface-2);border-radius:16px;padding:12px}
@@ -275,7 +278,7 @@ const TEAMS = {
 const KEY = {'NASTIC TARRAGONA':'nastic','MERCANTIL':'mercantil','DAMM':'damm','GIRONA':'girona','SEGRE':'segre','HOSPITALET':'hospitalet','IGUALADA':'igualada','BARÇA':'barca','CORNELLÀ':'cornella','VIC':'vic','REUS':'reus','NASTIC MANRESA':'manresa','SANT JUST':'santjust','ESPANYOL':'espanyol','MASNOU':'masnou'};
 const FIX = HEADS.map((head,i)=>{const [a,b]=head.split(' - ').map(s=>s.trim());const home=a==='SC';return {j:i+1,home,rival:KEY[home?b:a],head,date:DATES[i]}});
 const FJ = {}; FIX.forEach(f=>FJ[f.j]=f);
-const APP_VERSION='15/12 09:08';
+const APP_VERSION='20/12 09:56';
 const MIN=70, HALF=35, TEAM_TOTAL=11*70;
 const pad2=n=>String(n).padStart(2,'0');
 const crest=k=>'data:image/webp;base64,'+CRESTS[k];
@@ -306,7 +309,7 @@ const ic=(n,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="tr
 /* ====================== ESTADO ====================== */
 const S={players:[],matches:{},meta:{playersAt:0,deleted:{}},ready:false,slow:false,mode:'local',canWrite:true};
 const ui={gh:(()=>{const g={owner:'',repo:'',token:'',path:'data.json'};try{if(/\.github\.io$/.test(location.hostname)){g.owner=location.hostname.split('.')[0];g.repo=location.pathname.split('/')[1]||''}}catch(e){}return g})(),view:'inicio',live:{j:null,form:{half:1,min:'',out:[],inn:[]},open:false,prov:false,edit:null},
-  manual:{j:null,draft:null,loaded:null},charts:{tab:'partido',sel:null,slot:{},basis:'total'},medias:{tab:'conv'},cal:{filter:'all'},sheet:null,toast:null};
+  manual:{j:null,draft:null,loaded:null},charts:{tab:'partido',sel:null,slot:{},basis:'total'},medias:{tab:'conv'},period:'temp',cal:{filter:'all'},sheet:null,toast:null};
 const VIEWS=['inicio','partido','calendario','medias','graficos','manual','plantilla','datos'];
 const TITLES={inicio:'Sant Cugat FC',partido:'Registrar partido',calendario:'Calendario',medias:'Medias',graficos:'Gráficos',manual:'Minutos manuales',plantilla:'Plantilla',datos:'Datos y copias'};
 
@@ -315,12 +318,18 @@ const playedJs=()=>FIX.filter(f=>mat(f.j).status==='played').map(f=>f.j);
 const orderedPlayers=()=>[...S.players].sort((a,b)=>(a.num??999)-(b.num??999)||a.name.localeCompare(b.name));
 const pById=id=>S.players.find(p=>p.id===id);
 
-function stats(p){
-  const js=playedJs();let total=0,conv=0;
+function stats(p,js){
+  js=js||playedJs();let total=0,conv=0;
   const series=js.map(j=>{const v=(mat(j).minutes||{})[p.id];if(v==null)return null;total+=v;conv++;return v});
   const N=js.length;
   return {p,total,conv,N,avgConv:conv?total/conv:null,avgTot:N?total/N:0,pctConv:conv?total/(conv*MIN):null,pctTot:N?total/(N*MIN):0,series,js};
 }
+/* Periodo: toda la temporada o desde que llegó el nuevo entrenador (J12, Nàstic Manresa) */
+const NEW_COACH_J=12;
+const periodJs=()=>ui.period==='nuevo'?playedJs().filter(j=>j>=NEW_COACH_J):playedJs();
+const beforeJs=()=>playedJs().filter(j=>j<NEW_COACH_J);
+function periodBar(){const n=playedJs().filter(j=>j>=NEW_COACH_J).length;const f=FJ[NEW_COACH_J];
+  return `<div class="period"><div class="seg" role="group" aria-label="Periodo"><button data-act="period" data-p="temp" aria-pressed="${ui.period!=='nuevo'}">Toda la temporada</button><button data-act="period" data-p="nuevo" aria-pressed="${ui.period==='nuevo'}">Nuevo entrenador</button></div>${ui.period==='nuevo'?`<p class="muted" style="font-size:12px;margin:6px 2px 0">Desde la J${NEW_COACH_J} (${esc(TEAMS[f.rival].name)}, ${esc(fdate(f.date))}) · ${n} ${n===1?'partido':'partidos'}</p>`:''}</div>`}
 function visiblePlayers(){return orderedPlayers().filter(p=>p.active!==false)}
 const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const FOCUS=['alex marquez','pau marquez'];
@@ -614,18 +623,21 @@ function viewCalendario(){
 
 /* ---------- Medias ---------- */
 function rankTable(kind){
-  const rows=visiblePlayers().map(stats);
   const key=kind==='conv'?'avgConv':'avgTot';
+  const js=periodJs();const cmp=ui.period==='nuevo'&&beforeJs().length>0;
+  const rows=visiblePlayers().map(p=>{const r=stats(p,js);if(cmp)r.prev=stats(p,beforeJs())[key];return r});
   rows.sort((a,b)=>{const x=a[key]??-1,y=b[key]??-1;return y-x||b.total-a.total||a.p.name.localeCompare(b.p.name)});
   const N=rows[0]?.N||0;
   const pcKey=kind==='conv'?'pctConv':'pctTot';
   return `<div class="tbl-wrap"><table class="rk"><thead><tr><th class="l">#</th><th class="l">Jugador</th><th class="c">Media</th><th class="barcell"></th><th class="c">%</th>${kind==='conv'?'<th class="c">Conv.</th>':''}<th class="c">Total</th></tr></thead><tbody>${
   rows.map((r,i)=>{const v=r[key];const w=v==null?0:Math.min(100,v/MIN*100);
-   return `<tr class="${isFocus(r.p)?'hl':''}"><td class="l rank ${i<3&&v!=null?'top':''}">${i+1}</td><td class="l name"><span class="dn">${r.p.num??''}</span>${esc(r.p.name)}</td><td class="c bigv num">${fmt1(v)}</td><td class="barcell"><div class="bar-t"><i style="width:${w}%"></i></div></td><td class="c num">${pct(r[pcKey])}</td>${kind==='conv'?`<td class="c num">${r.conv}</td>`:''}<td class="c num">${r.total}'</td></tr>`}).join('')}</tbody></table></div>`;
+   return `<tr class="${isFocus(r.p)?'hl':''}"><td class="l rank ${i<3&&v!=null?'top':''}">${i+1}</td><td class="l name"><span class="dn">${r.p.num??''}</span>${esc(r.p.name)}</td><td class="c bigv num">${fmt1(v)}${cmp?delta(v,r.prev):''}</td><td class="barcell"><div class="bar-t"><i style="width:${w}%"></i></div></td><td class="c num">${pct(r[pcKey])}</td>${kind==='conv'?`<td class="c num">${r.conv}</td>`:''}<td class="c num">${r.total}'</td></tr>`}).join('')}</tbody></table></div>`;
 }
+function delta(v,b){if(v==null||b==null)return '<span class="dl">—</span>';const d=Math.round((v-b)*10)/10;if(Math.abs(d)<0.05)return '<span class="dl">=</span>';
+  return `<span class="dl ${d>0?'up':'down'}" title="Antes: ${fmt1(b)}">${d>0?'▲':'▼'} ${fmt1(Math.abs(d))}</span>`}
 function viewMedias(){
-  const N=playedJs().length;const t=ui.medias.tab;
-  return `<div class="page"><div class="row"><span class="pill acc">${N} partidos jugados</span><span class="muted" style="font-size:13px">Ordenado de mayor a menor media</span></div>
+  const N=periodJs().length;const nuevo=ui.period==='nuevo';const t=ui.medias.tab;
+  return `<div class="page">${periodBar()}<div class="row"><span class="pill acc">${N} partidos jugados${nuevo?' con el nuevo entrenador':''}</span><span class="muted" style="font-size:13px">Ordenado de mayor a menor media${nuevo&&beforeJs().length?'. Debajo de cada media, cuánto ha subido (▲) o bajado (▼) respecto a antes de la J'+NEW_COACH_J:''}</span></div>
   <div class="stick medias-tabs"><div class="seg only-narrow-seg" style="max-width:520px"><button data-act="mtab" data-t="conv" aria-pressed="${t==='conv'}">Sobre convocatorias</button><button data-act="mtab" data-t="total" aria-pressed="${t==='total'}">Sobre partidos totales</button></div></div>
   <div class="two-tables"><section class="card ${t==='conv'?'':'hide'}"><h2>Media sobre convocatorias</h2><p class="sub">Minutos jugados ÷ partidos en los que el jugador estaba convocado. No cuenta los partidos en los que no fue convocado.</p>${rankTable('conv')}</section>
   <section class="card ${t==='total'?'':'hide'}"><h2>Media sobre partidos totales</h2><p class="sub">Minutos jugados ÷ partidos disputados por el equipo (${N}).</p>${rankTable('total')}</section></div></div>`;
@@ -640,21 +652,21 @@ function selSlots(){const C=ui.charts;if(!C.sel)C.sel=defaultSel();
   Object.keys(C.slot).forEach(id=>{if(!C.sel.includes(id))delete C.slot[id]});
   C.sel.forEach(id=>{if(!(id in C.slot)){const used=Object.values(C.slot);let s=0;while(used.includes(s))s++;C.slot[id]=s%8}});return C}
 function viewGraficos(){
-  const C=selSlots();const tab=C.tab;const js=playedJs();
+  const C=selSlots();const tab=C.tab;const js=periodJs();
   const tabs=[['partido','Por partido'],['acum','Media acumulada'],['calor','Mapa de calor'],['total','Resumen']];
   let body='';
-  if(!js.length)body=`<div class="card empty"><h2>Aún no hay partidos jugados</h2><p>Los gráficos aparecerán cuando registres el primer partido.</p></div>`;
+  if(!js.length)body=`<div class="card empty"><h2>Aún no hay partidos jugados</h2><p>Los gráficos aparecerán cuando registres el primer partido${ui.period==='nuevo'?' con el nuevo entrenador':''}.</p></div>`;
   else if(tab==='partido'||tab==='acum')body=lineBlock(C,tab,js);
   else if(tab==='calor')body=heatBlock(js);
   else body=totalBlock(js);
-  return `<div class="page"><div class="stick"><div class="seg" role="tablist">${tabs.map(([k,l])=>`<button data-act="gtab" data-t="${k}" aria-pressed="${tab===k}">${l}</button>`).join('')}</div></div>${body}</div>`;
+  return `<div class="page"><div class="stick"><div class="seg" role="tablist">${tabs.map(([k,l])=>`<button data-act="gtab" data-t="${k}" aria-pressed="${tab===k}">${l}</button>`).join('')}</div></div>${periodBar()}${body}</div>`;
 }
 function legendChips(C){return `<div class="legend" role="group" aria-label="Jugadores">${visiblePlayers().map(p=>{const on=C.sel.includes(p.id);const col=on?`var(--series-${C.slot[p.id]+1})`:'var(--line)';
   return `<button class="lchip" data-act="gsel" data-id="${p.id}" aria-pressed="${on}"><span class="dot" style="background:${col}"></span>${esc(p.name)}</button>`}).join('')}</div>`}
 function lineBlock(C,tab,js){
   const title=tab==='partido'?'Minutos en cada partido':'Evolución de la media de minutos';
   const sub=tab==='partido'?'Huecos en la línea: partidos en los que el jugador no estaba convocado.':(C.basis==='total'?'Media acumulada sobre los partidos jugados por el equipo.':'Media acumulada sobre los partidos en que estuvo convocado.');
-  const tbl=`<details><summary>Ver datos en tabla</summary><div class="tbl-wrap"><table><thead><tr><th class="l">Jugador</th>${js.map(j=>`<th>J${j}</th>`).join('')}</tr></thead><tbody>${C.sel.map(id=>{const p=pById(id);const st=stats(p);const vals=tab==='partido'?st.series:cumSeries(st,C.basis);return `<tr><td class="l name">${esc(p.name)}</td>${vals.map(v=>`<td class="num">${v==null?'—':(tab==='partido'?v:fmt1(v))}</td>`).join('')}</tr>`}).join('')}</tbody></table></div></details>`;
+  const tbl=`<details><summary>Ver datos en tabla</summary><div class="tbl-wrap"><table><thead><tr><th class="l">Jugador</th>${js.map(j=>`<th>J${j}</th>`).join('')}</tr></thead><tbody>${C.sel.map(id=>{const p=pById(id);const st=stats(p,js);const vals=tab==='partido'?st.series:cumSeries(st,C.basis);return `<tr><td class="l name">${esc(p.name)}</td>${vals.map(v=>`<td class="num">${v==null?'—':(tab==='partido'?v:fmt1(v))}</td>`).join('')}</tr>`}).join('')}</tbody></table></div></details>`;
   return `<section class="card"><h2>${title}</h2><p class="sub">${sub}</p>
    ${tab==='acum'?`<div class="seg" style="margin-bottom:12px;max-width:460px"><button data-act="basis" data-b="total" aria-pressed="${C.basis==='total'}">Partidos totales</button><button data-act="basis" data-b="conv" aria-pressed="${C.basis==='conv'}">Convocatorias</button></div>`:''}
    <div class="row" style="margin-bottom:12px"><span class="lbl">Jugadores</span><span class="spacer"></span><button class="btn ghost sm" data-act="gnone">Ninguno</button></div>
@@ -662,19 +674,20 @@ function lineBlock(C,tab,js){
    ${C.sel.length?`<div class="chartbox" style="margin-top:14px"><canvas id="cv" role="img" aria-label="${title}"></canvas></div>${tbl}`:`<div class="note" style="margin-top:14px">Elige al menos un jugador para ver el gráfico. Máximo 8 a la vez.</div>`}</section>`;
 }
 function heatBlock(js){
-  const ps=visiblePlayers().map(stats).sort((a,b)=>b.total-a.total);
-  const head=js.map(j=>{const f=FJ[j];return `<th title="J${j} · ${esc(TEAMS[f.rival].name)}"><img src="${crest(f.rival)}" alt="">J${j}</th>`}).join('');
-  const rows=ps.map(s=>`<tr><td class="pn">${esc(s.p.name)}</td>${s.series.map(v=>{if(v==null)return `<td class="na" title="No convocado"></td>`;const k=Math.round(v/MIN*100);return `<td style="background:color-mix(in srgb,var(--accent) ${Math.max(6,k)}%,var(--surface));color:${k>52?'#fff':'var(--ink)'}">${v}</td>`}).join('')}<td class="tot num">${s.total}</td></tr>`).join('');
-  return `<section class="card"><h2>Mapa de calor</h2><p class="sub">Minutos por jugador y partido. Más oscuro, más minutos. Rayado: no convocado.</p><div class="tbl-wrap"><table class="heat"><thead><tr><th></th>${head}<th>Total</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  const ps=visiblePlayers().map(p=>stats(p,js)).sort((a,b)=>b.total-a.total);
+  const nc=j=>ui.period!=='nuevo'&&j===NEW_COACH_J&&js[0]<j?' class="nc"':'';
+  const head=js.map(j=>{const f=FJ[j];return `<th${nc(j)} title="J${j} · ${esc(TEAMS[f.rival].name)}"><img src="${crest(f.rival)}" alt="">J${j}</th>`}).join('');
+  const rows=ps.map(s=>`<tr><td class="pn">${esc(s.p.name)}</td>${s.series.map((v,i)=>{const c=nc(js[i]);if(v==null)return `<td class="na${c?' nc':''}" title="No convocado"></td>`;const k=Math.round(v/MIN*100);return `<td${c} style="background:color-mix(in srgb,var(--accent) ${Math.max(6,k)}%,var(--surface));color:${k>52?'#fff':'var(--ink)'}">${v}</td>`}).join('')}<td class="tot num">${s.total}</td></tr>`).join('');
+  return `<section class="card"><h2>Mapa de calor</h2><p class="sub">Minutos por jugador y partido. Más oscuro, más minutos. Rayado: no convocado.${ui.period!=='nuevo'&&js.some(j=>j>=NEW_COACH_J)&&js[0]<NEW_COACH_J?' La raya vertical marca la llegada del nuevo entrenador.':''}</p><div class="tbl-wrap"><table class="heat"><thead><tr><th></th>${head}<th>Total</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 function totalBlock(js){
-  const ps=visiblePlayers().map(stats).sort((a,b)=>b.total-a.total);
+  const ps=visiblePlayers().map(p=>stats(p,js)).sort((a,b)=>b.total-a.total);
   const used=js.map(j=>Object.values(mat(j).minutes||{}).filter(v=>v>0).length);
   const avgUsed=used.length?used.reduce((a,b)=>a+b,0)/used.length:0;
   const totalMin=js.reduce((a,j)=>a+sumOf(mat(j).minutes||{}),0);
   const top=ps[0];const zero=ps.filter(s=>s.conv===0).length;
   const ok=js.filter(j=>sumOf(mat(j).minutes||{})===TEAM_TOTAL).length;
-  return `<section class="card"><h2>Resumen de la temporada</h2><div class="kpis" style="margin-top:8px">
+  return `<section class="card"><h2>${ui.period==='nuevo'?'Resumen con el nuevo entrenador':'Resumen de la temporada'}</h2><div class="kpis" style="margin-top:8px">
    <div class="kpi"><b class="num">${js.length}</b><span>partidos jugados</span></div>
    <div class="kpi"><b class="num">${fmt1(avgUsed)}</b><span>jugadores usados por partido</span></div>
    <div class="kpi"><b class="num">${top?esc(top.p.name.split(' ')[0]):'—'}</b><span>más minutos (${top?top.total+"'":''})</span></div>
@@ -684,18 +697,20 @@ function totalBlock(js){
 }
 function afterRender(){
   if(ui.view!=='graficos'||!window.Chart||!document.getElementById('cv'))return;
-  const P=palette(),C=ui.charts,js=playedJs();const cv=document.getElementById('cv');
+  const P=palette(),C=ui.charts,js=periodJs();const cv=document.getElementById('cv');
   Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;Chart.defaults.color=P.ink2;
   const common={responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false}};
   if(C.tab==='partido'||C.tab==='acum'){
     const labels=js.map(j=>[`J${j}`,TEAMS[FJ[j].rival].short]);
-    const ds=C.sel.map(id=>{const p=pById(id),st=stats(p);const d=C.tab==='partido'?st.series:cumSeries(st,C.basis);const col=P.s[C.slot[id]];
+    const ds=C.sel.map(id=>{const p=pById(id),st=stats(p,js);const d=C.tab==='partido'?st.series:cumSeries(st,C.basis);const col=P.s[C.slot[id]];
       return {label:p.name,data:d.map(v=>v==null?null:(C.tab==='partido'?v:Math.round(v*10)/10)),borderColor:col,backgroundColor:col,borderWidth:2,pointRadius:4,pointHoverRadius:6,pointBorderColor:P.surface,pointBorderWidth:2,tension:0,spanGaps:false}});
-    charts.push(new Chart(cv,{type:'line',data:{labels,datasets:ds},options:{...common,
+    const ncI=ui.period!=='nuevo'?js.findIndex(j=>j>=NEW_COACH_J):-1;
+    const ncLine={id:'nc',afterDatasetsDraw(ch){if(ncI<1)return;const x=(ch.scales.x.getPixelForValue(ncI-1)+ch.scales.x.getPixelForValue(ncI))/2;const a=ch.chartArea,g=ch.ctx;g.save();g.strokeStyle=P.ink2;g.setLineDash([5,4]);g.lineWidth=1.5;g.beginPath();g.moveTo(x,a.top);g.lineTo(x,a.bottom);g.stroke();g.setLineDash([]);g.fillStyle=P.ink2;g.font='600 11px '+Chart.defaults.font.family;const tx='Nuevo entrenador',r=x+6+g.measureText(tx).width>a.right;g.textAlign=r?'right':'left';g.fillText(tx,r?x-6:x+6,a.top+12);g.restore()}};
+    charts.push(new Chart(cv,{type:'line',data:{labels,datasets:ds},plugins:[ncLine],options:{...common,
       scales:{x:{grid:{display:false},ticks:{color:P.ink2,maxRotation:0}},y:{min:0,max:70,ticks:{stepSize:10,color:P.ink2},grid:{color:P.grid},border:{display:false},title:{display:true,text:'Minutos',color:P.ink2}}},
       plugins:{legend:{display:false},tooltip:{callbacks:{title:items=>{const j=js[items[0].dataIndex];const f=FJ[j];const [a,b]=teamsOf(f);return `J${j} · ${TEAMS[a].name} – ${TEAMS[b].name}`},label:c=>` ${c.dataset.label}: ${c.parsed.y==null?'—':fmt1(c.parsed.y)+(C.tab==='partido'?"'":' min')}`}}}}}));
   }else if(C.tab==='total'){
-    const ps=visiblePlayers().map(stats).sort((a,b)=>b.total-a.total);
+    const ps=visiblePlayers().map(p=>stats(p,js)).sort((a,b)=>b.total-a.total);
     charts.push(new Chart(cv,{type:'bar',data:{labels:ps.map(s=>s.p.name),datasets:[{data:ps.map(s=>s.total),backgroundColor:P.accent,borderRadius:4,barThickness:16}]},
       options:{...common,indexAxis:'y',interaction:{mode:'nearest',intersect:true},scales:{x:{grid:{color:P.grid},border:{display:false},ticks:{color:P.ink2}},y:{grid:{display:false},ticks:{color:P.ink,autoSkip:false}}},plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>` ${c.parsed.x}' en total`}}}}}));
   }
@@ -824,6 +839,7 @@ const A={
    if(!Object.keys(out).length){toast('No hay minutos que guardar. Usa «Vaciar partido» para dejarlo pendiente.');return}
    const prev=mat(j);Store.saveMatch({j,status:'played',minutes:out,src:'manual',conv:{},events:[],playedAt:prev.playedAt||Date.now()});toast('Minutos guardados');render()},
  mclear:()=>{const j=manualJ();ask('¿Vaciar el partido?',`Se borran todos los minutos de la jornada ${j} y vuelve a estar pendiente.`,'Vaciar',()=>{Store.delMatch(j);ui.manual.loaded=null;ui.sheet=null;render()},true)},
+ period:t=>{ui.period=t.dataset.p;render()},
  mtab:t=>{ui.medias.tab=t.dataset.t;render()},
  gtab:t=>{ui.charts.tab=t.dataset.t;render()},
  basis:t=>{ui.charts.basis=t.dataset.b;render()},
