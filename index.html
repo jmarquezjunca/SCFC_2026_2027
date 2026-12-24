@@ -143,7 +143,6 @@ input[type=number]{-moz-appearance:textfield}
 .chip .st{font-size:11px;font-weight:600;display:block;color:var(--ink-2)}
 .chip.d{background:var(--surface-2);color:var(--ink-3);border-style:dashed}
 .chip.d .nm{text-decoration:line-through}
-.chip.n0{border-style:dashed;border-color:var(--gold)}
 .chip.sel{border-color:var(--accent);background:var(--accent-soft)}
 .chip.out.sel{border-color:var(--bad);background:var(--bad-bg)}
 .chip.inn.sel{border-color:var(--good);background:var(--good-bg)}
@@ -279,7 +278,7 @@ const TEAMS = {
 const KEY = {'NASTIC TARRAGONA':'nastic','MERCANTIL':'mercantil','DAMM':'damm','GIRONA':'girona','SEGRE':'segre','HOSPITALET':'hospitalet','IGUALADA':'igualada','BARÇA':'barca','CORNELLÀ':'cornella','VIC':'vic','REUS':'reus','NASTIC MANRESA':'manresa','SANT JUST':'santjust','ESPANYOL':'espanyol','MASNOU':'masnou'};
 const FIX = HEADS.map((head,i)=>{const [a,b]=head.split(' - ').map(s=>s.trim());const home=a==='SC';return {j:i+1,home,rival:KEY[home?b:a],head,date:DATES[i]}});
 const FJ = {}; FIX.forEach(f=>FJ[f.j]=f);
-const APP_VERSION='24/12 10:04';
+const APP_VERSION='24/12 10:41';
 const MIN=70, HALF=35, TEAM_TOTAL=11*70;
 const pad2=n=>String(n).padStart(2,'0');
 const crest=k=>'data:image/webp;base64,'+CRESTS[k];
@@ -319,11 +318,13 @@ const playedJs=()=>FIX.filter(f=>mat(f.j).status==='played').map(f=>f.j);
 const orderedPlayers=()=>[...S.players].sort((a,b)=>(a.num??999)-(b.num??999)||a.name.localeCompare(b.name));
 const pById=id=>S.players.find(p=>p.id===id);
 
+/* Los inactivos solo cuentan, sobre el total, los partidos del equipo hasta el último en que participaron (null = sin límite) */
+function lastJ(p){if(p.active!==false)return null;return Math.max(0,...playedJs().filter(j=>(mat(j).minutes||{})[p.id]!=null))}
 function stats(p,js){
   js=js||playedJs();let total=0,conv=0;
   const series=js.map(j=>{const v=(mat(j).minutes||{})[p.id];if(v==null)return null;total+=v;conv++;return v});
-  const N=js.length;
-  return {p,total,conv,N,avgConv:conv?total/conv:null,avgTot:N?total/N:0,pctConv:conv?total/(conv*MIN):null,pctTot:N?total/(N*MIN):0,series,js};
+  const lim=lastJ(p);const N=lim==null?js.length:js.filter(j=>j<=lim).length;const none=lim==null?0:null;
+  return {p,total,conv,N,avgConv:conv?total/conv:null,avgTot:N?total/N:none,pctConv:conv?total/(conv*MIN):null,pctTot:N?total/(N*MIN):none,series,js};
 }
 /* Periodo: toda la temporada o desde que llegó el nuevo entrenador (J12, Nàstic Manresa) */
 const NEW_COACH_J=12;
@@ -333,7 +334,7 @@ function periodBar(){const n=playedJs().filter(j=>j>=NEW_COACH_J).length;const f
   return `<div class="period"><div class="seg" role="group" aria-label="Periodo"><button data-act="period" data-p="temp" aria-pressed="${ui.period!=='nuevo'}">Toda la temporada</button><button data-act="period" data-p="nuevo" aria-pressed="${ui.period==='nuevo'}">Nuevo entrenador</button></div>${ui.period==='nuevo'?`<p class="muted" style="font-size:12px;margin:6px 2px 0">Desde la J${NEW_COACH_J} (${esc(TEAMS[f.rival].name)}, ${esc(fdate(f.date))}) · ${n} ${n===1?'partido':'partidos'}</p>`:''}</div>`}
 /* Estadísticas: los inactivos siguen saliendo mientras tengan datos; solo dejan de contar en las convocatorias */
 function visiblePlayers(){return orderedPlayers().filter(p=>p.active!==false||stats(p).conv>0)}
-const inactTag=p=>p.active===false?'<span class="inact">Inactivo</span>':'';
+const inactTag=(p,txt)=>p.active===false?`<span class="inact">Inactivo${txt?' · '+txt:''}</span>`:'';
 /* Un inactivo solo entra en un partido si ya participó en él (cambios registrados o partido reabierto) */
 const inMatch=(m,p)=>p.active!==false||(m.keep||[]).includes(p.id)||(m.events||[]).some(e=>(e.out||[]).includes(p.id)||(e.inn||[]).includes(p.id));
 const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -341,7 +342,7 @@ const FOCUS=['alex marquez','pau marquez'];
 const isFocus=p=>FOCUS.includes(norm(p.name));
 function cumSeries(st,basis){
   let sum=0,c=0;return st.series.map((v,i)=>{if(v!=null){sum+=v;c++}
-    if(basis==='total')return sum/(i+1);return c?sum/c:null})
+    if(basis==='total')return i<st.N?sum/(i+1):null;return c?sum/c:null})
 }
 
 /* Cálculo de minutos a partir de convocatoria + cambios */
@@ -355,11 +356,19 @@ function playerMinutes(tl){
   if(on)total+=MIN-since;return total;
 }
 function timelineValid(tl){for(let i=1;i<tl.length;i++)if(tl[i].type===tl[i-1].type)return false;return true}
+/* Titulares y suplentes se deducen de los cambios: titular = sin cambios o su primer cambio es «sale».
+   Todo convocado juega al menos 1 minuto: si salen más de 11 titulares, falta un cambio o un desconvocado. */
+function lineup(m){
+  const called=activeConv(m);
+  const tl0=p=>timelineOf(m.events||[],p.id)[0];
+  const starters=called.filter(p=>{const e=tl0(p);return !e||e.type==='out'});
+  return {starters,extra:Math.max(0,starters.length-11),still:starters.filter(p=>!tl0(p)),bench:called.filter(p=>!starters.includes(p))};
+}
 function computeMinutes(m){
   const out={};
   S.players.forEach(p=>{const st=(m.conv||{})[p.id]||'c';
     if(!inMatch(m,p)&&!(m.minutes&&p.id in m.minutes))return;
-    if(st==='d')return;if(st==='n'){out[p.id]=0;return}
+    if(st==='d')return;
     out[p.id]=playerMinutes(timelineOf(m.events||[],p.id))});
   return out;
 }
@@ -538,32 +547,44 @@ function syncNote(){return S.mode==='db'?'':(S.mode==='gh'?`<div class="row" sty
 function liveJ(){if(ui.live.j)return ui.live.j;const n=nextMatch();return n?n.j:1}
 function getLive(j){const m=mat(j);if(m.status==='live')return clone(m);return {j,status:'live',conv:{},events:[]}}
 function convOf(m,pid){return (m.conv||{})[pid]||'c'}
-function activeConv(m){return orderedPlayers().filter(p=>inMatch(m,p)&&convOf(m,p.id)==='c')}
+function activeConv(m){return orderedPlayers().filter(p=>inMatch(m,p)&&convOf(m,p.id)!=='d')}
 function matchHead(f){const [a,b]=teamsOf(f);return `<div class="mhead"><div class="t">${img(a)}<b>${esc(TEAMS[a].name)}</b></div><div class="mid">–</div><div class="t">${img(b)}<b>${esc(TEAMS[b].name)}</b></div></div><div class="mmeta">Jornada ${f.j} · ${esc(fdate(f.date,true))}</div>`}
 function viewPartido(){
   const j=liveJ(),f=FJ[j],m0=mat(j);
   const head=`<div class="card">${matchHead(f)}<div class="row" style="justify-content:center;margin-top:12px"><button class="btn ghost sm" data-act="picker">${ic('cal')} Cambiar jornada</button></div></div>`;
   if(m0.status==='played')return `<div class="page">${head}${playedSummary(j)}</div>`;
   const m=getLive(j);const conv=activeConv(m);
-  const cnt={c:0,d:0,n:0};orderedPlayers().filter(p=>inMatch(m,p)).forEach(p=>cnt[convOf(m,p.id)]++);
-  const chips=orderedPlayers().filter(p=>inMatch(m,p)).map(p=>{const st=convOf(m,p.id);
-    return `<button class="chip ${st==='d'?'d':''} ${st==='n'?'n0':''}" data-act="cyc" data-id="${p.id}"><span class="n">${p.num??''}</span><span class="nm">${esc(p.name)}<span class="st">${st==='c'?'Convocado':st==='d'?'Desconvocado':'Suplente · no juega'}</span></span></button>`}).join('');
+  const nOut=orderedPlayers().filter(p=>inMatch(m,p)).length-conv.length;const L=lineup(m);
+  const chips=orderedPlayers().filter(p=>inMatch(m,p)).map(p=>{const off=convOf(m,p.id)==='d';
+    return `<button class="chip ${off?'d':''}" aria-pressed="${off}" data-act="cyc" data-id="${p.id}"><span class="n">${p.num??''}</span><span class="nm">${esc(p.name)}<span class="st">${off?'Desconvocado':'Convocado'}</span></span></button>`}).join('');
   const mins=computeMinutes(m);const tot=sumOf(mins);
   return `<div class="page">${head}
-  <section class="card"><h2>1 · Convocatoria</h2><p class="sub">Toca un jugador para cambiar su estado: convocado → desconvocado → suplente que no juega. Quien está convocado y no tiene cambios juega los 70'; marca como «suplente · no juega» a los que no entren.</p>
+  <section class="card"><h2>1 · Convocatoria</h2><p class="sub">Toca solo a los jugadores desconvocados. Los titulares y los suplentes se calculan a partir de los cambios.</p>
    <div class="chips">${chips}</div>
-   <div class="row" style="margin-top:12px"><span class="pill good">${cnt.c} convocados</span><span class="pill">${cnt.d} desconvocados</span>${cnt.n?`<span class="pill warn">${cnt.n} sin jugar</span>`:''}</div></section>
+   <div class="row" style="margin-top:12px"><span class="pill good">${conv.length} convocados</span><span class="pill">${nOut} desconvocados</span></div></section>
   <section class="card"><h2>2 · Cambios</h2><p class="sub">Indica parte, minuto, quién entra y quién sale. La 2ª parte, minuto 10 equivale al minuto 45 del partido.</p>
    ${ui.live.open?changeForm(m):`<button class="btn" data-act="newchange">${ic('plus')} Añadir cambio</button>`}
    <div style="margin-top:12px">${eventsList(m)}</div></section>
   <section class="card"><div class="row"><h2 style="margin:0">3 · Minutos</h2><span class="spacer"></span><button class="btn ghost sm" data-act="toggleprov">${ui.live.prov?'Ocultar':'Ver provisional'}</button></div>
    ${ui.live.prov?`<div class="tbl-wrap" style="margin-top:8px"><table><tbody>${orderedPlayers().filter(p=>p.id in mins).map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>`:''}
+   ${lineupBlock(m,L)}
    <div class="row" style="margin-top:12px"><span class="pill ${tot===TEAM_TOTAL?'good':'warn'}">${tot}' repartidos · esperados ${TEAM_TOTAL}'</span></div>
    <div class="row" style="margin-top:12px"><button class="btn" data-act="finish" ${conv.length?'':'disabled'}>${ic('check')} Finalizar partido</button>${m.events.length||Object.keys(m.conv).length?`<button class="btn ghost" data-act="discard">${ic('trash')} Descartar</button>`:''}</div></section></div>`;
 }
+const nameList=a=>a.map(p=>`<span style="white-space:nowrap">${p.num!=null?`<b>${p.num}</b> `:''}${esc(p.name)}</span>`).join(' · ');
+function lineupBlock(m,L){
+  if(!(m.events||[]).length)return '';
+  if(L.starters.length>11)return `<div class="note" style="margin-top:12px">Con los cambios registrados aún hay ${L.starters.length} posibles titulares. Se aclarará al añadir el resto de cambios.</div>`;
+  return `<h3 class="lbl" style="margin:12px 0 6px">Titulares (${L.starters.length})</h3><p style="margin:0;font-size:14px">${nameList(L.starters)||'—'}</p>
+  ${L.bench.length?`<h3 class="lbl" style="margin:12px 0 6px">Suplentes (${L.bench.length})</h3><p style="margin:0;font-size:14px">${nameList(L.bench)}</p>`:''}`;
+}
+function checkBlock(m,L,mins){
+  const zero=orderedPlayers().filter(p=>mins[p.id]===0);
+  return `${L.extra?`<div class="note warn" style="margin:0 0 10px">Salen ${L.starters.length} titulares y deberían ser 11. Falta registrar la entrada de ${L.extra===1?'un jugador':L.extra+' jugadores'} o ${L.extra===1?'marcarlo como desconvocado':'marcarlos como desconvocados'}.${L.still.length?`<br><b>Sin cambios:</b> ${L.still.map(p=>esc(p.name)).join(', ')}.`:''}</div>`:''}${zero.length?`<div class="note warn" style="margin:0 0 10px">Todos los convocados deben jugar al menos 1 minuto. Con 0': ${zero.map(p=>esc(p.name)).join(', ')}.</div>`:''}`;
+}
 function eventTimeLabel(e){return (e.h===1&&e.m===HALF)?'Media parte':`${e.h}ª parte · ${e.m}'`}
 function eventsList(m){
-  if(!(m.events||[]).length)return `<p class="muted" style="margin:0;font-size:14px">Aún no hay cambios. Si no registras ninguno, todos los convocados jugarán 70'.</p>`;
+  if(!(m.events||[]).length)return `<p class="muted" style="margin:0;font-size:14px">Aún no hay cambios. Los titulares y los suplentes salen de aquí.</p>`;
   return sortedEvents(m.events).map(e=>`<div class="ev ${ui.live.open&&ui.live.edit===e.i?'editing':''}"><div class="when">${eventTimeLabel(e)}<small>min. ${e.t} del partido</small></div><div class="who">${(e.inn||[]).length?`<div><span class="i">Entra:</span> ${e.inn.map(id=>esc(pById(id)?.name||id)).join(', ')}</div>`:''}${(e.out||[]).length?`<div><span class="o">Sale:</span> ${e.out.map(id=>esc(pById(id)?.name||id)).join(', ')}</div>`:''}</div><button class="iconbtn" style="width:40px;height:40px" data-act="editev" data-i="${e.i}" aria-label="Modificar cambio">${ic('pen')}</button><button class="iconbtn" style="width:40px;height:40px" data-act="delev" data-i="${e.i}" aria-label="Borrar cambio">${ic('trash')}</button></div>`).join('');
 }
 function canOut(m,pid,t){const tl=timelineOf(m.events||[],pid).filter(x=>x.t<=t);return !tl.length||tl[tl.length-1].type==='in'}
@@ -601,11 +622,10 @@ function changesDetail(j){
   const minTbl=`<div class="tbl-wrap"><table><tbody>${inMatch.map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>`;
   const totRow=`<div class="row" style="margin:4px 0 10px">${totPill(sumOf(mins))}</div>`;
   if(!evs.length&&m.src!=='live')return `<div class="note warn" style="margin:12px 0">${ic('pen')} Minutos introducidos manualmente. Este partido no tiene el detalle de los cambios.</div><h3 class="lbl" style="margin:14px 0 6px">Minutos</h3>${totRow}${minTbl}`;
-  const starters=inMatch.filter(p=>{if(mins[p.id]===0&&convOf(m,p.id)==='n')return false;const tl=timelineOf(evs,p.id);return !tl.length||tl[0].type==='out'});
+  const starters=inMatch.filter(p=>{const tl=timelineOf(evs,p.id);return !tl.length||tl[0].type==='out'});
   const bench=inMatch.filter(p=>!starters.includes(p));
-  const names=a=>a.map(p=>`<span style="white-space:nowrap">${p.num!=null?`<b>${p.num}</b> `:''}${esc(p.name)}</span>`).join(' · ');
-  return `<h3 class="lbl" style="margin:14px 0 6px">Once inicial (${starters.length})</h3><p style="margin:0;font-size:14px">${names(starters)||'—'}</p>
-  ${bench.length?`<h3 class="lbl" style="margin:12px 0 6px">Suplentes (${bench.length})</h3><p style="margin:0;font-size:14px">${names(bench)}</p>`:''}
+  return `<h3 class="lbl" style="margin:14px 0 6px">Once inicial (${starters.length})</h3><p style="margin:0;font-size:14px">${nameList(starters)||'—'}</p>
+  ${bench.length?`<h3 class="lbl" style="margin:12px 0 6px">Suplentes (${bench.length})</h3><p style="margin:0;font-size:14px">${nameList(bench)}</p>`:''}
   <h3 class="lbl" style="margin:14px 0 6px">Cambios (${evs.length})</h3>${evs.length?roEvents(m):`<p class="muted" style="margin:0;font-size:14px">No hubo cambios: todos los convocados jugaron 70'.</p>`}
   <h3 class="lbl" style="margin:14px 0 6px">Minutos</h3>${totRow}${minTbl}`;
 }
@@ -636,7 +656,7 @@ function rankTable(kind){
   const pcKey=kind==='conv'?'pctConv':'pctTot';
   return `<div class="tbl-wrap"><table class="rk"><thead><tr><th class="l">#</th><th class="l">Jugador</th><th class="c">Media</th><th class="barcell"></th><th class="c">%</th>${kind==='conv'?'<th class="c">Conv.</th>':''}<th class="c">Total</th></tr></thead><tbody>${
   rows.map((r,i)=>{const v=r[key];const w=v==null?0:Math.min(100,v/MIN*100);
-   return `<tr class="${isFocus(r.p)?'hl':''}"><td class="l rank ${i<3&&v!=null?'top':''}">${i+1}</td><td class="l name"><span class="dn">${r.p.num??''}</span>${esc(r.p.name)}${inactTag(r.p)}</td><td class="c bigv num">${fmt1(v)}${cmp?delta(v,r.prev):''}</td><td class="barcell"><div class="bar-t"><i style="width:${w}%"></i></div></td><td class="c num">${pct(r[pcKey])}</td>${kind==='conv'?`<td class="c num">${r.conv}</td>`:''}<td class="c num">${r.total}'</td></tr>`}).join('')}</tbody></table></div>`;
+   return `<tr class="${isFocus(r.p)?'hl':''}"><td class="l rank ${i<3&&v!=null?'top':''}">${i+1}</td><td class="l name"><span class="dn">${r.p.num??''}</span>${esc(r.p.name)}${inactTag(r.p,kind==='total'?(r.N?`sobre ${r.N} ${r.N===1?'partido':'partidos'}`:'0 partidos'):'')}</td><td class="c bigv num">${fmt1(v)}${cmp?delta(v,r.prev):''}</td><td class="barcell"><div class="bar-t"><i style="width:${w}%"></i></div></td><td class="c num">${pct(r[pcKey])}</td>${kind==='conv'?`<td class="c num">${r.conv}</td>`:''}<td class="c num">${r.total}'</td></tr>`}).join('')}</tbody></table></div>`;
 }
 function delta(v,b){if(v==null||b==null)return '<span class="dl">—</span>';const d=Math.round((v-b)*10)/10;if(Math.abs(d)<0.05)return '<span class="dl">=</span>';
   return `<span class="dl ${d>0?'up':'down'}" title="Antes: ${fmt1(b)}">${d>0?'▲':'▼'} ${fmt1(Math.abs(d))}</span>`}
@@ -645,7 +665,7 @@ function viewMedias(){
   return `<div class="page">${periodBar()}<div class="row"><span class="pill acc">${N} partidos jugados${nuevo?' con el nuevo entrenador':''}</span><span class="muted" style="font-size:13px">Ordenado de mayor a menor media${nuevo&&beforeJs().length?'. Debajo de cada media, cuánto ha subido (▲) o bajado (▼) respecto a antes de la J'+NEW_COACH_J:''}</span></div>
   <div class="stick medias-tabs"><div class="seg only-narrow-seg" style="max-width:520px"><button data-act="mtab" data-t="conv" aria-pressed="${t==='conv'}">Sobre convocatorias</button><button data-act="mtab" data-t="total" aria-pressed="${t==='total'}">Sobre partidos totales</button></div></div>
   <div class="two-tables"><section class="card ${t==='conv'?'':'hide'}"><h2>Media sobre convocatorias</h2><p class="sub">Minutos jugados ÷ partidos en los que el jugador estaba convocado. No cuenta los partidos en los que no fue convocado.</p>${rankTable('conv')}</section>
-  <section class="card ${t==='total'?'':'hide'}"><h2>Media sobre partidos totales</h2><p class="sub">Minutos jugados ÷ partidos disputados por el equipo (${N}).</p>${rankTable('total')}</section></div></div>`;
+  <section class="card ${t==='total'?'':'hide'}"><h2>Media sobre partidos totales</h2><p class="sub">Minutos jugados ÷ partidos disputados por el equipo (${N}). En los inactivos solo cuentan los partidos hasta el último en que participaron.</p>${rankTable('total')}</section></div></div>`;
 }
 
 /* ---------- Gráficos ---------- */
@@ -787,7 +807,7 @@ function sheetView(){
     inner=`<h2>Cambios · J${f.j}</h2>${matchHead(f)}${changesDetail(sh.j)}<div class="acts">${sh.back?`<button class="btn ghost" data-act="calsheet" data-j="${f.j}">${ic('back')} Volver</button>`:''}<button class="btn ghost" data-act="closesheet">Cerrar</button></div>`;
   }else if(sh.type==='finish'){
     const m=getLive(liveJ());const mins=computeMinutes(m);const tot=sumOf(mins);
-    inner=`<h2>Confirmar minutos</h2><p class="muted" style="margin:0 0 8px">${totPill(tot)}</p><div class="tbl-wrap"><table><tbody>${orderedPlayers().filter(p=>p.id in mins).map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>
+    inner=`<h2>Confirmar minutos</h2><p class="muted" style="margin:0 0 8px">${totPill(tot)}</p>${checkBlock(m,lineup(m),mins)}<div class="tbl-wrap"><table><tbody>${orderedPlayers().filter(p=>p.id in mins).map(p=>`<tr><td class="l num" style="width:34px">${p.num??''}</td><td class="l name">${esc(p.name)}</td><td class="bigv num">${mins[p.id]}'</td></tr>`).join('')}</tbody></table></div>
     <div class="acts"><button class="btn" data-act="confirmfinish">${ic('check')} Confirmar y guardar</button><button class="btn ghost" data-act="closesheet">Seguir editando</button></div>`;
   }else if(sh.type==='ask'){
     inner=`<h2>${esc(sh.title)}</h2><p class="muted">${esc(sh.text)}</p><div class="acts"><button class="btn ${sh.danger?'danger':''}" data-act="askyes">${esc(sh.yes)}</button><button class="btn ghost" data-act="closesheet">Cancelar</button></div>`;
@@ -812,8 +832,8 @@ const A={
  seechanges:t=>{ui.sheet={type:'changes',j:+t.dataset.j,back:ui.sheet&&ui.sheet.type==='cal'};render()},
  calf:t=>{ui.cal.filter=t.dataset.f;render()},
  cyc:t=>{const j=liveJ(),m=getLive(j),id=t.dataset.id;const cur=convOf(m,id);
-   if(cur==='c'&&((m.events||[]).some(e=>(e.out||[]).includes(id)||(e.inn||[]).includes(id)))){toast('Tiene cambios registrados: bórralos antes de desconvocarle.');return}
-   const nx={c:'d',d:'n',n:'c'}[cur];m.conv=m.conv||{};if(nx==='c')delete m.conv[id];else m.conv[id]=nx;setLive(m);render()},
+   if(cur!=='d'&&((m.events||[]).some(e=>(e.out||[]).includes(id)||(e.inn||[]).includes(id)))){toast('Tiene cambios registrados: bórralos antes de desconvocarle.');return}
+   m.conv=m.conv||{};if(cur==='d')delete m.conv[id];else m.conv[id]='d';setLive(m);render()},
  editev:t=>{const j=liveJ(),m=getLive(j),i=+t.dataset.i,e=(m.events||[])[i];if(!e)return;ui.live.edit=i;ui.live.open=true;ui.live.form={half:(e.h===1&&e.m===HALF)?'ht':e.h,min:e.m,out:[...(e.out||[])],inn:[...(e.inn||[])]};render();setTimeout(()=>{const f=document.getElementById('fmin');if(f)f.scrollIntoView({block:'center',behavior:'smooth'})},60)},
  newchange:()=>{ui.live.open=true;ui.live.edit=null;ui.live.form.out=[];ui.live.form.inn=[];ui.live.form.min='';render()},
  cancelchange:()=>{ui.live.open=false;ui.live.edit=null;render()},
@@ -831,10 +851,11 @@ const A={
  toggleprov:()=>{ui.live.prov=!ui.live.prov;render()},
  finish:()=>{ui.sheet={type:'finish'};render()},
  confirmfinish:()=>{const j=liveJ(),m=getLive(j);const mins=computeMinutes(m);
-   Store.saveMatch({j,status:'played',minutes:mins,conv:m.conv||{},events:m.events||[],src:'live',playedAt:Date.now()});ui.sheet=null;ui.live.open=false;toast('Partido guardado');render()},
+   const conv=Object.fromEntries(Object.entries(m.conv||{}).filter(([id,v])=>v==='d'));
+   Store.saveMatch({j,status:'played',minutes:mins,conv,events:m.events||[],src:'live',playedAt:Date.now()});ui.sheet=null;ui.live.open=false;toast('Partido guardado');render()},
  discard:()=>ask('¿Descartar el partido en curso?','Se borrarán la convocatoria y los cambios que has registrado. No afecta a los demás partidos.','Descartar',()=>{Store.delMatch(liveJ());ui.live.open=false;ui.sheet=null;render()},true),
  reopen:t=>{const j=+t.dataset.j;ask('¿Reabrir el partido?','Pasa a «en curso» con su convocatoria y sus cambios. Los minutos se recalcularán al finalizar de nuevo.','Reabrir',()=>{
-   const m=mat(j);const conv={};orderedPlayers().forEach(p=>{if(!(p.id in (m.minutes||{})))conv[p.id]='d';else if(m.minutes[p.id]===0&&!(m.events||[]).length)conv[p.id]='n'});
+   const m=mat(j);const conv={};orderedPlayers().forEach(p=>{if(!(p.id in (m.minutes||{})))conv[p.id]='d'});
    Store.saveMatch({j,status:'live',conv:{...conv,...(m.conv||{})},events:m.events||[],keep:Object.keys(m.minutes||{})});ui.live.j=j;ui.sheet=null;go('partido')})},
  gomanual:t=>{ui.manual.j=+t.dataset.j;ui.manual.loaded=null;ui.sheet=null;go('manual')},
  mset:t=>{ui.manual.draft[t.dataset.id]=t.dataset.v;const i=document.getElementById('mi-'+t.dataset.id);if(i)i.value=t.dataset.v;document.getElementById('mtot').innerHTML=manualTotal()},
@@ -930,12 +951,12 @@ async function exportXlsx(){
     ws.getCell(c+'1').value={formula:`IF(SUM(${c}${first}:${c}${last})>0,"X","")`,result:played.has(j)?'X':''};
     ws.getCell(c+'2').value=j;ws.getCell(c+'3').value=FJ[j].head;}
   ['B3','C3','D3','E3','F3','G3'].forEach((a,i)=>ws.getCell(a).value=['Nº','JUGADOR','MITJANA MINUTS (PARTITS JUGATS)','MITJANA MINUTS TOTALS','% MINUTS (PARTITS JUGATS)','% MINUTS TOTALS'][i]);
-  players.forEach((p,i)=>{const r=first+i,st=stats(p);const rng=`${fc}${r}:${lc}${r}`;
+  players.forEach((p,i)=>{const r=first+i,st=stats(p);const rng=`${fc}${r}:${lc}${r}`;const lj=lastJ(p),tc=lj?colL(7+lj):lc;
     ws.getCell('B'+r).value=p.num;ws.getCell('C'+r).value=p.name;
     ws.getCell('D'+r).value={formula:`IFERROR(AVERAGE(${rng}),0)`,result:st.avgConv||0};
-    ws.getCell('E'+r).value={formula:`IFERROR(SUM(${rng})/COUNTIF($${fc}$1:$${lc}$1,"X"),0)`,result:st.avgTot};
+    ws.getCell('E'+r).value={formula:`IFERROR(SUM(${rng})/COUNTIF($${fc}$1:$${tc}$1,"X"),0)`,result:st.avgTot};
     ws.getCell('F'+r).value={formula:`IFERROR(SUMIF(${rng},">0")/(COUNTA(${rng})*70),0)`,result:st.pctConv||0};
-    ws.getCell('G'+r).value={formula:`IFERROR(SUM(${rng})/(COUNTIF($${fc}$1:$${lc}$1,"X")*70),0)`,result:st.pctTot};
+    ws.getCell('G'+r).value={formula:`IFERROR(SUM(${rng})/(COUNTIF($${fc}$1:$${tc}$1,"X")*70),0)`,result:st.pctTot};
     ['D','E'].forEach(c=>ws.getCell(c+r).numFmt='0.0');['F','G'].forEach(c=>ws.getCell(c+r).numFmt='0%');
     for(let j=1;j<=30;j++){const v=(mat(j).minutes||{})[p.id];if(v!=null)ws.getCell(colL(7+j)+r).value=v}
     ws.getCell('C'+r).font={bold:false};['D','E','F','G'].forEach(c=>ws.getCell(c+r).font={bold:true});
